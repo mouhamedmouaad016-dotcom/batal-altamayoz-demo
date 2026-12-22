@@ -205,6 +205,9 @@
   .paint-wrap canvas{width:100%; height:auto; display:block;}
   .paint-wrap img{position:absolute; inset:0; width:100%; height:100%; mix-blend-mode:multiply; pointer-events:none;}
   .brush-row{display:flex; gap:8px;}
+  .mode-row{display:flex; gap:8px; margin-bottom:4px;}
+  .mode-btn{flex:1; border:2px solid var(--line); background:#f7fcff; border-radius:12px; padding:11px 4px; font-weight:900; font-family:inherit;}
+  .mode-btn.sel{border-color:var(--blue); background:var(--sky); color:var(--blue-deep);}
   .brush-btn{flex:1; border:2px solid var(--line); background:#f7fcff; border-radius:12px; padding:9px 4px; font-weight:800;}
   .brush-btn.sel{border-color:var(--blue); background:var(--sky); color:var(--blue-deep);}
   .btn-tool{margin-top:14px; width:100%; background:#eef6fd; color:var(--blue-deep); border:2px solid var(--line); border-radius:14px; padding:10px; font-weight:800;}
@@ -857,11 +860,16 @@
         <div class="palette">
           <h3>🎨 ألواني</h3>
           <div class="swatches" id="swatches"></div>
+          <h3 style="margin-top:16px">🎨 طريقة التلوين</h3>
+          <div class="mode-row">
+            <button type="button" class="mode-btn" id="btnFillMode">🪣 لوّن داخل الشكل</button>
+            <button type="button" class="mode-btn sel" id="btnBrushMode">🖌️ فرشاة حرة</button>
+          </div>
           <h3 style="margin-top:16px">🖌️ حجم الفرشاة</h3>
           <div class="brush-row">
-            <button type="button" class="brush-btn" data-brush="8">صغيرة</button>
-            <button type="button" class="brush-btn sel" data-brush="18">متوسطة</button>
-            <button type="button" class="brush-btn" data-brush="34">كبيرة</button>
+            <button type="button" class="brush-btn" data-brush="8">• رقيقة</button>
+            <button type="button" class="brush-btn sel" data-brush="18">● متوسطة</button>
+            <button type="button" class="brush-btn" data-brush="40">⬤ خشينة</button>
           </div>
           <button type="button" class="btn-tool" id="btnEraser">الممحاة 🧽</button>
           <button type="button" class="btn-clear" id="btnClearColor">مسح كل التلوين 🗑️</button>
@@ -1867,6 +1875,7 @@ document.querySelectorAll(".brush-btn").forEach(function(b){
   b.addEventListener("click", function(){
     document.querySelectorAll(".brush-btn").forEach(function(x){ x.classList.remove("sel"); });
     b.classList.add("sel"); brushPx = parseInt(b.getAttribute("data-brush"), 10); pop();
+    if(!erasing && !fillMode) document.getElementById("colorFb").textContent = "حجم الفرشاة جاهز: لوّن بلمس المشهد وتحريك إصبعك 🖌️";
   });
 });
 var sceneGrid = document.getElementById("sceneGrid");
@@ -1887,7 +1896,7 @@ function resetPaint(){
   paintMoves = 0;
 }
 function openScene(sc){
-  curScene = sc;
+  curScene = sc; lineMask = null;
   document.getElementById("studioTitle").textContent = sc.t;
   document.getElementById("colorGallery").style.display = "none";
   document.getElementById("colorStudio").style.display = "";
@@ -1936,6 +1945,18 @@ function paintStroke(pt){
 }
 paintWrap.addEventListener("pointerdown", function(e){
   e.preventDefault();
+  if(fillMode && !erasing){
+    var pt = paintPos(e);
+    if(boundedFill(pt.x, pt.y)){
+      pop(); paintMoves += 10; S.coloredCount = Math.min(40, paintMoves);
+      if(paintMoves > 30 && !colorRewarded){ colorRewarded = true; celReturn = "create";
+        addStar("create","لوّنت مشهداً من قصص رائد وليان! أنت فنّان صغير مبدع 🎨"); }
+      document.getElementById("colorFb").textContent = "أحسنت! تلوّن الشكل وحده دون خروج عن الخطوط 🌈 المس شكلاً آخر أو غيّر اللون";
+    } else {
+      document.getElementById("colorFb").textContent = "المس داخل الشكل نفسه، لا على الخط الأسود 🪣";
+    }
+    return;
+  }
   painting = true; lastPt = null;
   try{ paintWrap.setPointerCapture(e.pointerId); }catch(err){}
   paintStroke(paintPos(e));
@@ -1948,8 +1969,70 @@ paintWrap.addEventListener("pointermove", function(e){
 function endPaint(){ painting = false; lastPt = null; }
 paintWrap.addEventListener("pointerup", endPaint);
 paintWrap.addEventListener("pointercancel", endPaint);
+
+/* ===== bounded coloring: tap inside a shape, color stays inside the lines ===== */
+var fillMode = false, lineMask = null, lineMaskKey = "";
+function buildLineMask(){
+  if(!lineImg.complete || !lineImg.naturalWidth) return null;
+  var key = (curScene ? curScene.id : "") + "_" + paintCanvas.width + "x" + paintCanvas.height;
+  if(lineMask && lineMaskKey === key) return lineMask;
+  var c = document.createElement("canvas"); c.width = paintCanvas.width; c.height = paintCanvas.height;
+  var x = c.getContext("2d", { willReadFrequently: true });
+  x.fillStyle = "#ffffff"; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(lineImg, 0, 0, c.width, c.height);
+  var d = x.getImageData(0, 0, c.width, c.height).data;
+  var lum = new Uint8Array(c.width * c.height);
+  for(var i = 0, j = 0; i < d.length; i += 4, j++) lum[j] = (d[i]*0.299 + d[i+1]*0.587 + d[i+2]*0.114) | 0;
+  lineMask = { w: c.width, h: c.height, lum: lum }; lineMaskKey = key; return lineMask;
+}
+function hexRgb(h){ h = h.replace("#",""); if(h.length === 3) h = h.split("").map(function(c){ return c + c; }).join("");
+  var n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function boundedFill(sx, sy){
+  var mask = buildLineMask(); if(!mask) return false;
+  var W = mask.w, H = mask.h, lum = mask.lum, TH = 190;
+  sx = Math.max(0, Math.min(W - 1, Math.round(sx))); sy = Math.max(0, Math.min(H - 1, Math.round(sy)));
+  if(lum[sy * W + sx] < 80) return false; /* tapped the black line itself: do nothing */
+  if(lum[sy * W + sx] < TH){ var found = false;
+    for(var r = 1; r <= 12 && !found; r++) for(var dy = -r; dy <= r && !found; dy++) for(var dx = -r; dx <= r; dx++){
+      var nx = sx + dx, ny = sy + dy; if(nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      if(lum[ny * W + nx] >= TH){ sx = nx; sy = ny; found = true; break; } }
+    if(!found) return false; }
+  var seen = new Uint8Array(W * H), stack = [sy * W + sx]; seen[sy * W + sx] = 1;
+  while(stack.length){ var p = stack.pop(), px = p % W, py = (p / W) | 0;
+    if(px > 0 && !seen[p-1] && lum[p-1] >= TH){ seen[p-1] = 1; stack.push(p-1); }
+    if(px < W-1 && !seen[p+1] && lum[p+1] >= TH){ seen[p+1] = 1; stack.push(p+1); }
+    if(py > 0 && !seen[p-W] && lum[p-W] >= TH){ seen[p-W] = 1; stack.push(p-W); }
+    if(py < H-1 && !seen[p+W] && lum[p+W] >= TH){ seen[p+W] = 1; stack.push(p+W); } }
+  /* dilate 2px into the gray/black edge only, so no white halo and no leak to white neighbours */
+  for(var k = 0; k < 2; k++){ var add = [];
+    for(var q = 0; q < W * H; q++){ if(!seen[q]) continue; var qx = q % W;
+      if(qx > 0 && !seen[q-1] && lum[q-1] < 235) add.push(q-1);
+      if(qx < W-1 && !seen[q+1] && lum[q+1] < 235) add.push(q+1);
+      if(q >= W && !seen[q-W] && lum[q-W] < 235) add.push(q-W);
+      if(q < W*(H-1) && !seen[q+W] && lum[q+W] < 235) add.push(q+W); }
+    add.forEach(function(p2){ seen[p2] = 1; }); }
+  var img = pctx.getImageData(0, 0, W, H), d = img.data, rgb = hexRgb(curColor);
+  for(var s = 0; s < W * H; s++){ if(!seen[s]) continue; var o = s * 4;
+    d[o] = rgb[0]; d[o+1] = rgb[1]; d[o+2] = rgb[2]; d[o+3] = 255; }
+  pctx.putImageData(img, 0, 0); return true;
+}
+function setFillMode(on){
+  fillMode = on; erasing = false;
+  document.getElementById("btnEraser").classList.remove("sel");
+  document.getElementById("btnFillMode").classList.toggle("sel", on);
+  document.getElementById("btnBrushMode").classList.toggle("sel", !on);
+  document.getElementById("colorFb").textContent = on
+    ? "وضع «لوّن داخل الشكل»: المس داخل أي شكل فيتلوّن وحده دون أن يخرج اللون عن الخطوط 🪣"
+    : "وضع الفرشاة الحرة: اختر لوناً وحجم الفرشاة ومرّر إصبعك 🖌️";
+}
+
+document.getElementById("btnFillMode").addEventListener("click", function(){ pop(); setFillMode(true); });
+document.getElementById("btnBrushMode").addEventListener("click", function(){ pop(); setFillMode(false); });
 document.getElementById("btnEraser").addEventListener("click", function(){
   erasing = !erasing; pop();
+  if(erasing){ fillMode = false;
+    document.getElementById("btnFillMode").classList.remove("sel");
+    document.getElementById("btnBrushMode").classList.add("sel"); }
   this.classList.toggle("sel", erasing);
   document.getElementById("colorFb").textContent = erasing ? "الممحاة جاهزة: مرّر إصبعك فوق اللون لمسحه" : "عدنا إلى الفرشاة: اختر لوناً ولوّن";
 });
